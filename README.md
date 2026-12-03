@@ -15,6 +15,7 @@ scripts/build-local.ps1        本机验证，不出包
 scripts/sign.ps1               可选签名（无 secrets 自动跳过）
 cmd/game/main.go              演练主程序
 go.mod                        Go 1.22+，零依赖
+.gitignore                    排除 dist/ 与本地 CLI 状态
 LICENSE / README.md / CHANGELOG.md
 演练SOP.md                    本次端到端演练的分步清单
 发布流程.md                   正式发版流程速查

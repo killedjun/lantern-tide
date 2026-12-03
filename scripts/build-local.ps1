@@ -28,7 +28,8 @@ New-Item -ItemType Directory -Force dist | Out-Null
 go build -trimpath -ldflags '-s -w -H=windowsgui' -o dist\LanternTide.exe .\cmd\game
 if ($LASTEXITCODE -ne 0) { throw '编译失败' }
 
-Copy-Item -Recurse -Force assets dist\assets
+# 演练用的最小项目没有 assets/，有就拷、没有就跳过（与 CI 保持一致）
+if (Test-Path assets) { Copy-Item -Recurse -Force assets dist\assets }
 $sizeMb = [math]::Round((Get-Item dist\LanternTide.exe).Length / 1MB, 1)
 Write-Host "==> OK: dist\LanternTide.exe（$sizeMb MB）" -ForegroundColor Green
 
@@ -39,4 +40,4 @@ if (-not $NoLaunch) {
 
 Write-Host ''
 Write-Host '确认没问题后：' -ForegroundColor Yellow
-Write-Host '  git add . && git commit -m "..." && git tag v1.2.0 && git push origin v1.2.0'
+Write-Host '  git add . && git commit -m "..." && git tag -a v0.1.0 -m "..." && git push origin v0.1.0'

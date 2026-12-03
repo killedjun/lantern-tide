@@ -12,27 +12,90 @@
 
 | 项 | 状态 |
 |---|---|
-| Win11 装了 Go（1.22+ 即可，真项目再按引擎升 1.25）、Git for Windows | 本机 `go version` 有输出 |
+| Win11 装了 Go（1.22+ 即可，真项目再按引擎升 1.25）、Git for Windows | **先跑下面三条确认** |
 | GitHub 账号、仓库 | 本步创建 |
 | CodeBuddy CLI + Web UI | 已可用，`127.0.0.1:7890` 能打开 |
 | `CODEBUDDY_API_KEY` 已 `setx` 持久化 | 重开终端后 CLI 仍不弹登录 |
 | WorkBuddy Pro | 已有，本步只用于最后一层 |
 
-**最容易漏的一步：daemon 的工作目录。** Web UI 的工作区是 daemon 启动时的 cwd。
-如果之前是在 `C:\Users\你` 下起的（Agent View 标题会显示 `· ~ ·`），
-必须重启 daemon 让它落在项目目录里：
+**别跳过这一步**：前面最容易连续翻车的就是「以为装了」。逐行跑：
 
 ```powershell
+git --version
+go version
+node --version
+```
+
+`git` 报「无法将 git 项识别为 cmdlet」、`go` 报「无法将 go 项识别…」就是没装或没进 PATH。
+两条命令一次补齐（winget 在 Win11 一般自带）：
+
+```powershell
+winget install --id Git.Git -e --source winget
+winget install --id GoLang.Go -e --source winget
+```
+
+装完**必须重开一个 PowerShell 窗口**才读得到新的 PATH，回来再跑一次
+`git --version` / `go version` 确认。winget 不可用时走手工安装：
+Git 去 <https://git-scm.com/download/win>，Go 去 <https://go.dev/dl/> 下 `.msi`，
+一路默认即可（Git 安装项保持默认「Git from the command line and also from 3rd-party software」）。
+
+首次提交还要配一次身份（否则 commit 报 `Please tell me who you are`）：
+
+```powershell
+git config --global user.name "你的名字"
+git config --global user.email "你的邮箱"
+```
+
+> **推荐装 GitHub CLI `gh`**（一条 winget 命令），建仓、推送全在终端完成，
+> 不用去网页填表；Actions 权限由 workflow 文件自己声明，也不用去设置里开。
+> CI 里用的是 runner 自带的 gh 与内置 `secrets.GITHUB_TOKEN`，
+> 与本机 gh 是否安装无关——本机装它是为了省掉网页操作，不是链路依赖。
+> CodeBuddy CLI 用原生二进制安装器时也不依赖 Node，`node --version` 只为排查
+> npm 安装路线，报错不影响本演练。
+
+**最容易漏的两件事：daemon 的工作目录，和它的 PATH 快照。**
+
+Web UI 不是浏览器自己干活，是后台 **daemon 进程**在 spawn 终端跑命令。
+Windows 上 PATH 是**进程启动时继承的快照**，winget / MSI 装完 Go、Git、gh
+只改注册表里的用户级 PATH，**已经跑着的 daemon 不会自动刷新**。
+于是会出现很迷惑的一幕：
+
+> 新开的 PowerShell 里 `go version` 有输出，
+> 但 Web UI 里让 Agent 跑 `go build` 报「找不到 go」，
+> Agent 再去翻 `C:\Program Files\Go` 又撞上默认权限的「访问拒绝」。
+
+这不是 Go 没装好，也不是代码错了，是 daemon 还活在装 Go 之前的环境里。
+
+同理，Web UI 的工作区是 daemon 启动时的 cwd；如果它是在
+`C:\Users\你` 下起的（Agent View 标题会显示 `· ~ ·`），Agent 也找不到项目文件。
+
+**一次重启把两件事都掰正**，关键是：**必须在装完工具链之后新开的那个终端里执行**
+（老窗口自己也是旧 PATH，从它启动 daemon 等于白重启）：
+
+```powershell
+# 1) 关掉所有旧 PowerShell，新开一个窗口，先确认工具链可见
+go version
+git --version
+gh --version
+(Get-Command go).Source          # 记下绝对路径，兜底用
+
+# 2) 就在这个新窗口里停/起 daemon，并 cd 到项目目录
 codebuddy daemon stop
-mkdir D:\dev\lantern-tide -Force
 cd D:\dev\lantern-tide
 codebuddy daemon start --port 7890
 ```
 
-重启后终端会打印新的访问密码和带密码链接；用它重开一次浏览器并存书签
-（登录后 Cookie 有效 30 天，之后直接点书签即可）。
-不想重启的话，也可以在 Web UI 底部工具栏用「添加工作目录」把项目目录加入范围，
-但重启最不容易出歧义。
+重启后终端会打印**新的访问密码和带密码链接**，用它重开一次浏览器并存书签
+（登录后 Cookie 有效 30 天）。顺手在 Web UI 里**开一个新会话**再重发任务——
+旧会话里 Agent 可能还记着「找不到 go」这个结论。
+
+> 兜底：若重启后仍找不到，别让 Agent 去系统目录翻 Go（默认权限会拦），
+> 直接在任务里给绝对路径，例如
+> `& "C:\Program Files\Go\bin\go.exe" build -o dist\LanternTide.exe .\cmd\game`
+> （路径以 `(Get-Command go).Source` 的实际输出为准）。
+
+不想重启的话，工作目录还能在 Web UI 底部工具栏用「添加工作目录」补，
+但 **PATH 没有界面开关，只能重启 daemon**。
 
 ---
 
@@ -47,14 +110,168 @@ git add .
 git commit -m "chore: 发版演练仓库初始化"
 ```
 
-**有 GitHub CLI**（`gh --version` 有输出）：
+> **PowerShell 写法**：Win11 自带的 Windows PowerShell 5.1 **不支持 `&&`**，
+> 上面四行请**逐行敲**；用 `;` 连写也行，但它不检查上一条是否失败。
+> 想用 `&&` 请装 PowerShell 7（`winget install Microsoft.PowerShell`）后以 `pwsh` 启动。
+>
+> **首次 commit 报 `Please tell me who you are`**：
+> `git config user.name "你的名字"` 和 `git config user.email "你的邮箱"` 配一次即可。
+>
+> 仓库已带 `.gitignore`，`dist/`、`.exe`、`.codebuddy/` 不会误提交。
+
+### 推荐路线：gh 一条龙（**不填网页表单**）
+
+**装 gh 并重开终端**（winget 装完不重开读不到 PATH）：
 
 ```powershell
-gh auth status          # 没登录先 gh auth login
+winget install --id GitHub.cli -e --source winget
+```
+
+关掉 PowerShell，重新打开一个窗口，逐行敲：
+
+```powershell
+cd D:\dev\lantern-tide
+git log --oneline -1        # 有输出才说明 init/add/commit 已成功
+gh --version
+gh auth login --web --git-protocol https --scopes "repo,workflow"
+```
+
+`gh auth login --web` 会**由命令自动弹出浏览器**让你点一次「Authorize」，
+这是 GitHub 账号授权的唯一一次网页动作，不用填任何表单、不用翻设置菜单。
+登录后令牌存进 Windows 凭据管理器，之后所有操作都是纯命令。
+
+建仓 + 推本地提交，**一条命令**：
+
+```powershell
 gh repo create lantern-tide --public --source=. --push
 ```
 
-**没有 gh**：在 GitHub 网页建一个空仓库（不要勾 README / .gitignore），然后：
+`--source=. --push` = 建远端仓库 + 自动加 `origin` + 推送本地提交，三合一。
+仓库名已存在就换一个名字，或先 `gh repo delete <名字>`。
+
+**不用去设置里开 Actions 写权限**：本仓库的
+`.github/workflows/release.yml` 已经在 job 级显式声明了
+
+```yaml
+permissions:
+  contents: write
+```
+
+GitHub 的规则是「仓库默认权限 → workflow 文件里的 permissions → job 级 permissions」
+逐层计算，工作流里显式申请的权限会覆盖仓库默认（个人仓库默认是 read 也能生效）。
+所以 `gh release create` 不会因为默认只读而 403，`gh api` 改仓库设置那一步是多余的。
+只有组织级策略显式禁止授予写权限时才会挡，个人账号不会遇到。
+
+> CI 里的 `gh release create` 跑在 GitHub 的 `windows-latest` runner 上，
+> 用 runner 自带的 gh 与内置 `secrets.GITHUB_TOKEN`。本机 gh 只是省网页的工具。
+
+### 认证页面打不开怎么办（github.com/login/device 一直转圈）
+
+`gh auth login` **不带 `--web`** 时走设备码流程（Device Flow），终端显示 8 位码、
+浏览器打开 `https://github.com/login/device` 输入框。这个页面重度依赖
+`github.githubassets.com` 的 JS/CSS，国内直连经常加载不全，于是报
+「There was an error while loading. Please reload this page」，刷新多少次都没用。
+CLI 能显示出码，说明 gh 到 `api.github.com` 是通的，**卡的是浏览器侧**。
+
+按「省事程度」从上往下试：
+
+**① 换 Web Flow（最可能一下就好）**：确认你跑的是**带 `--web`** 的命令。
+`--web` 走 OAuth 授权页 + localhost 回调，不是 device 页：
+
+```powershell
+gh auth login --web --git-protocol https --skip-ssh-key --scopes "repo,workflow"
+```
+
+**② 用手机输码**：设备码不绑定本机浏览器。终端里那 8 位码，
+拿手机（4G / 另一个网络）打开 `github.com/login/device` 输入并授权，
+本机 CLI 会自己轮询到结果。零配置，最快。
+
+**③ PAT 完全绕开授权页**（前提：**手头已经有** classic PAT）：
+
+> ⚠️ `ghp_xxxxxxxx` 是**占位符，不是真令牌**。照抄它跑
+> `gh repo create` 会直接 `HTTP 401: Bad credentials`。
+> PAT 只能从网页生成一次：`Settings → Developer settings →
+> Personal access tokens → Tokens (classic) → Generate new token (classic)`，
+> 勾 `repo`，生成后立刻复制（关掉弹窗就再也看不到完整值）。
+> 没有现成 PAT 的话，「零网页」不成立，回到 ① 或 ② 更快。
+
+拿到真 PAT 后，**先验证再建仓**，别直接跑 repo create：
+
+```powershell
+$env:GH_TOKEN = "这里换成真实的 ghp_ 开头完整令牌"
+gh auth status                  # 应显示 token 来源为 GH_TOKEN
+gh api user --jq .login         # ★ 打印出你的用户名才算令牌有效
+gh repo create lantern-tide --public --source=. --push
+```
+
+`gh api user` 返回 401 就别往下试了，按下面顺序查：
+
+| 现象 | 处理 |
+|---|---|
+| 还是 401 | 值是占位符 / 复制少了字符 / 带了空格或引号 / token 已过期或被 revoke |
+| `Resource not accessible` | classic PAT 没勾 `repo`；重新生成勾上 |
+| fine-grained PAT 报权限不足 | `gh repo create` 建新仓要用 **classic** PAT，别用 fine-grained |
+| `gh auth status` 显示的来源不是 GH_TOKEN | 有 `GITHUB_TOKEN` 等冲突变量；`$env:GITHUB_TOKEN = $null` 后重开窗口 |
+
+`GH_TOKEN` 只存在于当前窗口，关掉就没了，比写文件干净；设了它之后 gh
+会优先用环境变量里的令牌，不再读凭据管理器，也不开浏览器。
+也可用 `gh auth login --with-token < token.txt` 存进凭据管理器。
+
+> 真令牌别贴聊天、别提交仓库、别写进 `.env` 再 push。用完
+> `$env:GH_TOKEN = $null` 或直接关窗口即可。
+
+**④ 确实要修网络**：先测一下是哪一段断：
+
+```powershell
+curl.exe -I --connect-timeout 8 https://github.com/login/device
+curl.exe -I --connect-timeout 8 https://github.githubassets.com
+gh auth status
+```
+
+有代理软件（Clash / v2rayN 等）时，把「终端」和「浏览器」两侧都配上——
+它们读的是不同配置，只配一边就会出现「终端能跑、网页打不开」：
+
+```powershell
+# A. 当前窗口：gh / git / curl 都读标准代理环境变量
+$env:HTTPS_PROXY = "http://127.0.0.1:7897"
+$env:HTTP_PROXY  = "http://127.0.0.1:7897"
+$env:NO_PROXY    = "localhost,127.0.0.1"
+
+# B. 永久（用户级，重开终端生效）
+[Environment]::SetEnvironmentVariable("HTTPS_PROXY", "http://127.0.0.1:7897", "User")
+[Environment]::SetEnvironmentVariable("HTTP_PROXY",  "http://127.0.0.1:7897", "User")
+[Environment]::SetEnvironmentVariable("NO_PROXY",    "localhost,127.0.0.1", "User")
+
+# C. Git 单独补一份（有些环境不读环境变量）
+git config --global http.proxy  http://127.0.0.1:7897
+git config --global https.proxy http://127.0.0.1:7897
+
+# D. 浏览器走系统代理（HKCU，命令行设，不用开设置菜单）
+Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' `
+  -Name ProxyEnable -Value 1
+Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' `
+  -Name ProxyServer -Value '127.0.0.1:7897'
+
+# E. 清 DNS 缓存（顺手，无副作用）
+ipconfig /flushdns
+```
+
+端口按你代理软件的实际值改：Clash 常见 7890 / 7897，v2rayN 常见 10808 / 10809。
+不用代理时把 A~D 清掉：
+`$env:HTTPS_PROXY=$null`、`git config --global --unset http.proxy`、
+`Set-ItemProperty ... ProxyEnable 0`。
+
+GitHub 官方也把「防火墙/代理阻止」「浏览器未启用 JavaScript」「验证码域名
+octocaptcha.com / arkoselabs.com 不通」列为登录页加载失败的常见原因，
+所以浏览器里再顺手关一下隐私类插件、确认 JS 开着。
+
+> ⚠️ **端口冲突**：CodeBuddy Web UI 的 daemon 占了 `7890`，而 Clash 默认也是
+> `7890`。如果你要开代理软件，把代理端口改成 7897（或把 Web UI 换到 7891），
+> 否则两个服务抢同一个端口。上面示例一律用 7897 就是这个原因。
+
+### 可选路线：完全不装 gh（仍需一次登录）
+
+上面 ③ 是「已有 PAT + 装了 gh」的路线。如果连 `gh` 都不想装，纯 git + GCM：
 
 ```powershell
 git remote add origin https://github.com/你的用户名/lantern-tide.git
@@ -62,8 +279,17 @@ git branch -M main
 git push -u origin main
 ```
 
-最后去 `Settings → Actions → General → Workflow permissions`
-勾选 **Read and write permissions**（否则最后 `gh release create` 会 403）。
+首次 push 会弹 Git Credential Manager 登录框（或要求输入 PAT 当密码）。
+PAT 用 classic 并勾 `repo`（fine-grained token 不能用来创建新仓库）。
+`GH_TOKEN` 环境变量只设当前窗口、不落盘；设了它之后 gh 直接用环境变量里的令牌，
+不再读凭据管理器，也不开浏览器。
+
+### 兜底路线：完全不装 gh
+
+网页建空仓库（三个 Initialize 勾全不选）→ `git remote add origin <url>` →
+`git branch -M main` → `git push -u origin main`。
+**不用**去 Settings 开 Actions 权限（workflow 已自声明 `contents: write`）。
+首次 push 会弹 Git Credential Manager 登录框。这条只在 winget 不可用时用。
 
 ---
 
@@ -96,6 +322,12 @@ git diff -- cmd/game/main.go
 ```
 
 确认只有这一个文件被改。
+
+> **注意 `dist\`**：Agent 按约束跑过 `go build -o dist\LanternTide.exe`，会生成 `dist\` 目录。
+> 仓库里的 `.gitignore` 已经把它排除，所以 `git add .` 不会把 exe 提交进去。
+> 若你是最早那版包（没有 `.gitignore`），先补上再 add；已经误提交的用
+> `git rm --cached dist\LanternTide.exe` 撤出索引即可。
+> `scripts/build-local.ps1` 也已对「没有 assets/」做容错，最小项目能直接跑。
 
 ---
 
@@ -205,10 +437,14 @@ WorkBuddy 新建任务，工作空间选死这个目录，模式 Craft，整段�
 |---|---|
 | Web UI 工作目录不对、Agent 找不到文件 | daemon 是在 `~` 下启的；按第 0 步 `cd` 到项目目录重启 |
 | `go: command not found` | 本机没装 Go，装完重开终端 |
+| PowerShell 里 `go version` 正常、Web UI 里「找不到 go」/「访问拒绝」 | daemon 是装 Go 之前起的，PATH 是旧快照；按第 0 步**在新开的终端里** `daemon stop` → `cd 项目` → `daemon start`，并开新会话重发任务 |
 | `go build` 报 `missing go.sum entry` | 本项目零依赖，不该出现；检查 `go.mod` 是否被改过 |
 | `Copy-Item` 报 assets 不存在 | 已做容错；若仍报错说明用了旧版工作流 |
 | ISCC 报找不到 `icon.ico` | 已用 `#ifexist` 容错；检查 `setup.iss` 是否为新版 |
-| `gh release create` 403 | 仓库 Workflow permissions 没开 Read and write |
+| `gh release create` 403 | workflow 里 `permissions: contents: write` 被删了，或组织级策略禁止授予写权限；个人仓库按本包原样不会遇到 |
+| `gh auth login` 的 device 页一直加载失败 | 见第 1 步「认证页面打不开怎么办」：换 `--web`、手机输码、PAT 或配代理 |
+| `gh repo create` 报 `HTTP 401: Bad credentials` | `$env:GH_TOKEN` 还是占位符 `ghp_xxxxxxxx` 或令牌失效；先 `gh api user --jq .login` 验证 |
+| `gh repo create` 报 GraphQL `Resource not accessible` | classic PAT 没勾 `repo`，或误用了 fine-grained PAT |
 | Release 已存在 | 换版本号，或删掉旧 Release 再推 |
 | 下载被 SmartScreen 拦 | 未签名包的正常表现，本次演练不配证书 |
 
