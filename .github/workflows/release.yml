@@ -140,6 +140,7 @@ jobs:
         run: |
           # PowerShell 不像 bash 那样帮原生命令展开 dist/*，得自己列文件
           $assets = @(
+            (Resolve-Path "dist\LanternTide.exe").Path,
             (Resolve-Path "dist\LanternTide-setup-$env:APP_VERSION.exe").Path,
             (Resolve-Path "dist\SHA256SUMS.txt").Path
           )

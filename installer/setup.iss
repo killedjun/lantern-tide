@@ -21,7 +21,7 @@ DefaultDirName={autopf}\LanternTide
 DefaultGroupName={#MyAppName}
 ; 普通玩家安装不弹 UAC；只有装到 Program Files 时才允许提权
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=admin dialog
+PrivilegesRequiredOverridesAllowed=commandline dialog
 OutputBaseFilename=LanternTide-setup
 ; 演练用的最小程序没有图标文件；真项目补上 assets/icon.ico 后这一行自动生效
 #ifexist "..\dist\assets\icon.ico"
